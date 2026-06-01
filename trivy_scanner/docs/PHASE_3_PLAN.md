@@ -72,8 +72,8 @@ When a vulnerability is selected:
 
 1. Create `app.py` with Flask routes and JSON parsing logic.
 2. Create `templates/dashboard.html` with responsive layout.
-3. Create `static/styles.css` for dark security theme.
-4. Create `static/dashboard.js` for interactivity (search, filter, chart rendering).
+3. Create `static/css/styles.css` for dark security theme.
+4. Create `static/js/dashboard.js` for interactivity (search, filter, chart rendering).
 5. Use Chart.js or similar for data visualization.
 6. Implement Excel export with pandas.
 7. Test dashboard locally.

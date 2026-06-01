@@ -1,0 +1,56 @@
+# Phase 1 + 2: fetch ECR metadata, then run Trivy scans into the shared volume.
+# Configure image, schedule, AWS region, and IRSA (recommended on EKS) for credentials.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: trivy-scanner
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: scanner
+              image: your-registry/trivy-scanner:latest
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: TRIVY_WORKSPACE
+                  value: /data
+                - name: SCAN_PROFILE
+                  value: dev
+                - name: SCAN_MAX_WORKERS
+                  value: "3"
+                - name: SKIP_DOCKER_CHECK
+                  value: "1"
+                - name: AWS_REGION
+                  value: us-east-1
+                - name: FETCH_ECR_ALL_TAGS
+                  value: "0"
+                - name: SCAN_LATEST_PER_REPOSITORY
+                  value: "0"
+                - name: SCAN_PER_ECR_IMAGE
+                  value: "0"
+                # Optional: use a Secret instead of plain env for keys
+                # - name: AWS_ACCESS_KEY_ID
+                #   valueFrom: ...
+              volumeMounts:
+                - name: workspace
+                  mountPath: /data
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: 1Gi
+                limits:
+                  memory: 4Gi
+          volumes:
+            - name: workspace
+              persistentVolumeClaim:
+                claimName: trivy-workspace
+          # For EKS: attach an IAM role that can call ECR APIs (and IRSA for pods)
+          # serviceAccountName: trivy-scanner

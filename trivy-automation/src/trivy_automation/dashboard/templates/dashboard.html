@@ -1,0 +1,406 @@
+{% extends "base.html" %}
+{% block title %}Trivy Security Dashboard{% endblock %}
+
+{% macro trend_class(s) -%}
+{%- if '↑' in s -%}exec-kpi-trend--up{%- elif '↓' in s -%}exec-kpi-trend--down{%- endif -%}
+{%- endmacro %}
+
+{% block content %}
+<div class="exec-shell">
+  <header class="exec-header exec-fade-in">
+    <div>
+      <div class="exec-brand">
+        <div class="exec-brand-icon" aria-hidden="true"><i class="bi bi-shield-lock-fill"></i></div>
+        <div>
+          <h1 class="exec-title">Trivy Security Dashboard</h1>
+          <p class="exec-subtitle">Real-time Container Vulnerability Monitoring</p>
+        </div>
+      </div>
+    </div>
+    <div class="exec-header-actions">
+      <div class="exec-scan-meta">
+        <div class="label">Last scan activity</div>
+        <div class="value" id="header-last-scan">{{ last_updated_display }}</div>
+      </div>
+      <a class="btn btn-exec-refresh text-decoration-none" href="{{ request.url }}" title="Reload dashboard">
+        <i class="bi bi-arrow-clockwise"></i> Refresh
+      </a>
+    </div>
+  </header>
+
+  {% if not has_data %}
+  <div class="exec-alert exec-fade-in" role="status">
+    <strong>No data in report.</strong> Run <code>trivy-scan</code>, confirm <code>REPORT_PATH</code>, then refresh.
+  </div>
+  {% endif %}
+
+  <section class="exec-kpi-row exec-fade-in exec-fade-in-delay-1" aria-label="Key metrics">
+    <article class="exec-kpi-card exec-kpi-card--images">
+      <div class="exec-kpi-top">
+        <div>
+          <div class="exec-kpi-value" id="kpi-images">{{ fmt_int(filtered_unique_images) }}</div>
+          <div class="exec-kpi-label">Total images</div>
+          <div class="exec-kpi-trend {{ trend_class(trends.images) }}" id="kpi-trend-images">{{ trends.images }}</div>
+        </div>
+        <div class="exec-kpi-icon"><i class="bi bi-box-seam"></i></div>
+      </div>
+    </article>
+    <article class="exec-kpi-card exec-kpi-card--vulns">
+      <div class="exec-kpi-top">
+        <div>
+          <div class="exec-kpi-value" id="kpi-vulns">{{ fmt_int(filtered_vuln_count) }}</div>
+          <div class="exec-kpi-label">Total vulnerabilities</div>
+          <div class="exec-kpi-trend {{ trend_class(trends.vulns) }}" id="kpi-trend-vulns">{{ trends.vulns }}</div>
+        </div>
+        <div class="exec-kpi-icon"><i class="bi bi-bug"></i></div>
+      </div>
+    </article>
+    <article class="exec-kpi-card exec-kpi-card--critical">
+      <div class="exec-kpi-top">
+        <div>
+          <div class="exec-kpi-value" id="kpi-critical">{{ fmt_int(sev_filtered['CRITICAL']) }}</div>
+          <div class="exec-kpi-label">Critical</div>
+          <div class="exec-kpi-trend {{ trend_class(trends.critical) }}" id="kpi-trend-critical">{{ trends.critical }}</div>
+        </div>
+        <div class="exec-kpi-icon"><i class="bi bi-exclamation-octagon-fill"></i></div>
+      </div>
+    </article>
+    <article class="exec-kpi-card exec-kpi-card--high">
+      <div class="exec-kpi-top">
+        <div>
+          <div class="exec-kpi-value" id="kpi-high">{{ fmt_int(sev_filtered['HIGH']) }}</div>
+          <div class="exec-kpi-label">High</div>
+          <div class="exec-kpi-trend {{ trend_class(trends.high) }}" id="kpi-trend-high">{{ trends.high }}</div>
+        </div>
+        <div class="exec-kpi-icon"><i class="bi bi-lightning-charge-fill"></i></div>
+      </div>
+    </article>
+  </section>
+
+  {% if has_data %}
+  <section class="exec-charts-row exec-fade-in exec-fade-in-delay-2" aria-label="Charts">
+    <div class="exec-chart-card">
+      <div class="card-head"><i class="bi bi-pie-chart me-2"></i>Severity distribution</div>
+      <div class="exec-chart-body">
+        <div class="exec-chart-canvas-wrap">
+          <canvas id="chartDonut" aria-label="Severity donut chart"></canvas>
+          <div id="donut-empty" class="exec-chart-empty d-none">No findings for current filters</div>
+        </div>
+      </div>
+    </div>
+    <div class="exec-chart-card">
+      <div class="card-head"><i class="bi bi-graph-up me-2"></i>Scan trend</div>
+      <div class="exec-chart-body">
+        <div class="exec-chart-canvas-wrap">
+          <canvas id="chartTrend" aria-label="Findings over time"></canvas>
+          <div id="trend-empty" class="exec-chart-empty d-none">Not enough dates for a trend</div>
+        </div>
+      </div>
+    </div>
+    <div class="exec-chart-card">
+      <div class="card-head"><i class="bi bi-bar-chart-steps me-2"></i>Top vulnerable images</div>
+      <div class="exec-chart-body">
+        <div class="exec-chart-canvas-wrap">
+          <canvas id="chartTopImages" aria-label="Top images horizontal bar"></canvas>
+          <div id="top-empty" class="exec-chart-empty d-none">No image data</div>
+        </div>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="exec-filter-shell exec-fade-in exec-fade-in-delay-2" aria-labelledby="filter-heading">
+    <h2 id="filter-heading" class="visually-hidden">Filters</h2>
+    <form method="get" action="/" id="filter-form" class="exec-filter-grid">
+      <div class="field-wide">
+        <label class="form-label" for="input-report-path">Report path</label>
+        <input type="text" class="form-control" id="input-report-path" name="report" value="{{ report_path_str }}"
+               placeholder="data/scans.jsonl" autocomplete="off">
+      </div>
+      <div>
+        <label class="form-label" for="select-env">Environment</label>
+        <select class="form-select" id="select-env" name="env" multiple size="5">
+          {% for e in env_options %}
+          <option value="{{ e }}" {% if e in selected_env %}selected{% endif %}>{{ e }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="select-severity">Severity</label>
+        <select class="form-select" id="select-severity" name="severity" multiple size="5">
+          {% for s in severity_options %}
+          <option value="{{ s }}" {% if s in selected_severity %}selected{% endif %}>{{ s }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="form-label" for="input-search">Search</label>
+        <input type="search" class="form-control" id="input-search" name="q" value="{{ search_q }}"
+               placeholder="Image, package, CVE…" autocomplete="off">
+      </div>
+      <div class="exec-filter-actions field-wide">
+        <button type="submit" class="btn btn-exec-primary">Apply filters</button>
+        {% if has_data %}
+        <a class="btn btn-exec-outline text-decoration-none"
+           href="/export.csv{% if request.url.query %}?{{ request.url.query }}{% endif %}"><i class="bi bi-download me-1"></i>Export CSV</a>
+        {% else %}
+        <span class="btn btn-exec-outline disabled opacity-50"><i class="bi bi-download me-1"></i>Export CSV</span>
+        {% endif %}
+        <div class="form-check form-switch ms-md-2">
+          <input class="form-check-input" type="checkbox" id="live-mode-toggle" autocomplete="off">
+          <label class="form-check-label small text-secondary" for="live-mode-toggle">Live (10s)</label>
+        </div>
+      </div>
+    </form>
+    <p class="exec-footer-hint mb-0 d-none" id="live-table-hint">Live updates KPIs only — use Refresh for charts and table.</p>
+  </section>
+
+  {% if has_data %}
+  <section class="exec-table-card exec-fade-in exec-fade-in-delay-3" aria-labelledby="table-heading">
+    <div class="table-head">
+      <h2 id="table-heading">Findings</h2>
+      <span class="badge rounded-pill bg-secondary bg-opacity-25 text-light border border-secondary">{{ table_rows | length }} rows</span>
+    </div>
+    <div class="exec-table-wrap">
+      <table class="table table-dark table-hover table-striped align-middle">
+        <thead>
+          <tr>
+            <th>Environment</th>
+            <th>Image</th>
+            <th>Package</th>
+            <th>CVE</th>
+            <th>Severity</th>
+            <th>Status</th>
+            <th>Fixed version</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in table_rows %}
+          <tr>
+            <td><span class="badge rounded-pill bg-body-secondary border border-secondary">{{ row.environment }}</span></td>
+            <td class="small text-break" style="max-width: 16rem;">{{ row.image_uri }}</td>
+            <td class="small">{{ row.pkg_name }}</td>
+            <td class="text-mono-sm">{{ row.vulnerability_id }}</td>
+            <td>
+              {% set sev = row.severity %}
+              {% if sev == 'CRITICAL' %}<span class="badge-sev badge-sev-critical">CRITICAL</span>
+              {% elif sev == 'HIGH' %}<span class="badge-sev badge-sev-high">HIGH</span>
+              {% elif sev == 'MEDIUM' %}<span class="badge-sev badge-sev-medium">MEDIUM</span>
+              {% elif sev == 'LOW' %}<span class="badge-sev badge-sev-low">LOW</span>
+              {% elif sev == 'SCAN_ERROR' %}<span class="badge-sev badge-sev-scan_error">SCAN ERROR</span>
+              {% else %}<span class="badge-sev badge-sev-unknown">{{ sev }}</span>{% endif %}
+            </td>
+            <td class="small">{{ row.status }}</td>
+            <td class="small text-mono-sm text-break" style="max-width: 12rem;">{{ row.fixed_version or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</div>
+
+<script type="application/json" id="live-config">{{ live_config_json | safe }}</script>
+{% if has_data %}
+<script type="application/json" id="payload-donut">{{ chart_donut_json | safe }}</script>
+<script type="application/json" id="payload-trend">{{ chart_trend_json | safe }}</script>
+<script type="application/json" id="payload-top">{{ chart_top_images_json | safe }}</script>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const LIVE_MS = 10000;
+  const LS_KEY = 'trivy-exec-live';
+  const cfgEl = document.getElementById('live-config');
+  const toggle = document.getElementById('live-mode-toggle');
+  const hintEl = document.getElementById('live-table-hint');
+  if (!cfgEl || !toggle) return;
+
+  let cfg = {};
+  try { cfg = JSON.parse(cfgEl.textContent || '{}'); } catch (e) { cfg = {}; }
+
+  function fmtInt(n) {
+    const x = Number(n);
+    return Number.isFinite(x) ? x.toLocaleString() : String(n);
+  }
+
+  function fmtIso(iso) {
+    if (!iso) return '—';
+    const ms = Date.parse(iso);
+    if (Number.isNaN(ms)) return String(iso);
+    const d = new Date(ms);
+    const p = new Intl.DateTimeFormat('en-GB', {
+      day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC'
+    }).formatToParts(d);
+    const g = (t) => p.find((x) => x.type === t)?.value || '';
+    return g('day') + ' ' + g('month') + ' ' + g('year') + ' · ' + g('hour') + ':' + g('minute') + ' UTC';
+  }
+
+  function trendClass(s) {
+    const t = String(s ?? '');
+    if (t.includes('↑')) return 'exec-kpi-trend exec-kpi-trend--up';
+    if (t.includes('↓')) return 'exec-kpi-trend exec-kpi-trend--down';
+    return 'exec-kpi-trend';
+  }
+
+  function setTrend(id, text) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = trendClass(text);
+  }
+
+  function applyPayload(data) {
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('kpi-images', fmtInt(data.filtered_unique_images ?? data.unique_image_count));
+    set('kpi-vulns', fmtInt(data.filtered_vulnerability_count));
+    const sev = data.severity_filtered || {};
+    set('kpi-critical', fmtInt(data.kpi_critical != null ? data.kpi_critical : (sev.CRITICAL ?? 0)));
+    set('kpi-high', fmtInt(data.kpi_high != null ? data.kpi_high : (sev.HIGH ?? 0)));
+    set('header-last-scan', fmtIso(data.last_updated_iso));
+    const tr = data.trends || {};
+    setTrend('kpi-trend-images', tr.images || '—');
+    setTrend('kpi-trend-vulns', tr.vulns || '—');
+    setTrend('kpi-trend-critical', tr.critical || '—');
+    setTrend('kpi-trend-high', tr.high || '—');
+  }
+
+  let timer = null;
+  async function pollOnce() {
+    const qs = (cfg && cfg.query) ? String(cfg.query) : '';
+    const res = await fetch('/api/live-summary' + (qs ? ('?' + qs) : ''), { cache: 'no-store' });
+    if (!res.ok) throw new Error(String(res.status));
+    applyPayload(await res.json());
+  }
+
+  function startLive() {
+    if (hintEl) hintEl.classList.remove('d-none');
+    try { localStorage.setItem(LS_KEY, '1'); } catch (e) {}
+    pollOnce().catch(() => {});
+    timer = setInterval(() => { pollOnce().catch(() => {}); }, LIVE_MS);
+  }
+  function stopLive() {
+    if (hintEl) hintEl.classList.add('d-none');
+    try { localStorage.setItem(LS_KEY, '0'); } catch (e) {}
+    if (timer) { clearInterval(timer); timer = null; }
+  }
+  try { if (localStorage.getItem(LS_KEY) === '1') toggle.checked = true; } catch (e) {}
+  toggle.addEventListener('change', () => { if (toggle.checked) startLive(); else stopLive(); });
+  if (toggle.checked) startLive();
+})();
+</script>
+{% if has_data %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script>
+(function () {
+  const donutEl = document.getElementById('payload-donut');
+  const trendEl = document.getElementById('payload-trend');
+  const topEl = document.getElementById('payload-top');
+  if (!donutEl || !trendEl || !topEl) return;
+
+  const donut = JSON.parse(donutEl.textContent || '{}');
+  const trend = JSON.parse(trendEl.textContent || '{}');
+  const top = JSON.parse(topEl.textContent || '{}');
+
+  const grid = 'rgba(148, 163, 184, 0.08)';
+  const tick = '#94a3b8';
+  if (typeof Chart !== 'undefined') {
+    Chart.defaults.color = tick;
+    Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+  }
+
+  const sum = (donut.data || []).reduce((a, b) => a + b, 0);
+  if (sum === 0) document.getElementById('donut-empty')?.classList.remove('d-none');
+
+  new Chart(document.getElementById('chartDonut'), {
+    type: 'doughnut',
+    data: {
+      labels: donut.labels || [],
+      datasets: [{
+        data: donut.data || [],
+        backgroundColor: donut.colors || [],
+        borderWidth: 0,
+        hoverOffset: 6
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '62%',
+      plugins: {
+        legend: {
+          position: 'bottom',
+          labels: { color: tick, boxWidth: 10, padding: 14, font: { size: 11, weight: '500' } }
+        }
+      }
+    }
+  });
+
+  const tLabels = trend.labels || [];
+  const tData = trend.data || [];
+  if (tLabels.length === 0) {
+    document.getElementById('trend-empty')?.classList.remove('d-none');
+  }
+  new Chart(document.getElementById('chartTrend'), {
+    type: 'line',
+    data: {
+      labels: tLabels,
+      datasets: [{
+        label: 'Findings',
+        data: tData,
+        borderColor: '#38bdf8',
+        backgroundColor: 'rgba(56, 189, 248, 0.12)',
+        fill: true,
+        tension: 0.35,
+        pointRadius: 3,
+        pointHoverRadius: 5,
+        borderWidth: 2
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: tick, maxRotation: 45, minRotation: 0 }, grid: { color: grid } },
+        y: { ticks: { color: tick }, grid: { color: grid }, beginAtZero: true }
+      }
+    }
+  });
+
+  const topLabels = top.labels || [];
+  const topData = top.data || [];
+  if (topLabels.length === 0) {
+    document.getElementById('top-empty')?.classList.remove('d-none');
+  }
+  new Chart(document.getElementById('chartTopImages'), {
+    type: 'bar',
+    data: {
+      labels: topLabels,
+      datasets: [{
+        label: 'Findings',
+        data: topData,
+        backgroundColor: 'rgba(99, 102, 241, 0.55)',
+        borderRadius: 6,
+        borderSkipped: false
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: tick }, grid: { color: grid }, beginAtZero: true },
+        y: { ticks: { color: tick, font: { size: 10 } }, grid: { display: false } }
+      }
+    }
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

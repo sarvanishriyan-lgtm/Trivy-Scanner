@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trivy-dashboard
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: trivy-dashboard
+  template:
+    metadata:
+      labels:
+        app: trivy-dashboard
+    spec:
+      containers:
+        - name: dashboard
+          image: your-registry/trivy-dashboard:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 5000
+          env:
+            - name: TRIVY_WORKSPACE
+              value: /data
+            - name: FLASK_DEBUG
+              value: "false"
+            - name: PORT
+              value: "5000"
+          volumeMounts:
+            - name: workspace
+              mountPath: /data
+              readOnly: true
+          resources:
+            requests:
+              cpu: "100m"
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            tcpSocket:
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: trivy-workspace

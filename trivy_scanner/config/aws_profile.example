@@ -1,0 +1,11 @@
+# Copy this file to **aws_profile** (same folder, no .example suffix).
+# Put your AWS CLI profile name on one line below (no quotes).
+# Use the same name as in ~/.aws/config, e.g. [profile my-company-dev] → my-company-dev
+#
+# If you use **`aws login`** and only have **[default]** with login_session, you can often
+# skip this file — the fetch script will pick **default** or the only profile with login_session.
+#
+# IAM Identity Center (classic): when the session expires:
+#   aws sso login --profile <that-same-name>
+
+REPLACE_ME_WITH_YOUR_PROFILE_NAME

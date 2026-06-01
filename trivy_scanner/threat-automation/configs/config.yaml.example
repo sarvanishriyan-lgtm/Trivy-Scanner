@@ -1,0 +1,64 @@
+# Copy to configs/config.yaml and customize.
+
+app:
+  name: threat-automation
+  env: development
+
+logging:
+  level: INFO
+  format: json  # json | text
+
+paths:
+  output_dir: outputs
+  prompts_dir: prompts
+
+llm:
+  provider: ollama  # ollama | vllm | openai_compatible
+  timeout_seconds: 120
+  max_retries: 3
+
+  ollama:
+    base_url: http://localhost:11434
+
+  vllm:
+    base_url: http://localhost:8000/v1
+    api_key: ""
+
+# Role-based model mapping — swap models without code changes
+models:
+  ingestion:
+    name: gemma-4-e4b
+    provider: ollama
+  orchestration:
+    name: gemma-4-e4b
+    provider: ollama
+  relevance:
+    name: gemma-4-e4b
+    provider: ollama
+  detection:
+    name: phi-4
+    provider: ollama
+  validation:
+    name: phi-4
+    provider: ollama
+
+ingestion:
+  rss:
+    enabled: true
+    poll_interval_seconds: 300
+    feed_urls: []
+
+relevance_engine:
+  min_score: 0.6
+
+detection_engine:
+  output_format: sigma
+
+validation_pipeline:
+  strict_schema: true
+
+orchestration:
+  pipeline_name: default
+
+feedback_loop:
+  enabled: false

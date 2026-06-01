@@ -1,0 +1,49 @@
+# Dashboard runs continuously; run the scanner as a one-off job against the same volume.
+# From repository root:
+#   docker compose -f trivy_scanner/docker-compose.yml up -d
+#   docker compose -f trivy_scanner/docker-compose.yml --profile scan run --rm scanner
+#
+# From this directory (trivy_scanner/):
+#   docker compose up -d
+#   docker compose --profile scan run --rm scanner
+#
+# Mounts a shared volume at /data (TRIVY_WORKSPACE) for data/images.json and output/<profile>/.
+
+services:
+  dashboard:
+    build:
+      context: ..
+      dockerfile: trivy_scanner/docker/Dockerfile.dashboard
+    ports:
+      - "${DASHBOARD_PORT:-5000}:5000"
+    environment:
+      TRIVY_WORKSPACE: /data
+      FLASK_DEBUG: "false"
+      PORT: "5000"
+    volumes:
+      - trivy_workspace:/data:ro
+
+  scanner:
+    profiles:
+      - scan
+    build:
+      context: ..
+      dockerfile: trivy_scanner/docker/Dockerfile.scanner
+    environment:
+      TRIVY_WORKSPACE: /data
+      SCAN_PROFILE: "${SCAN_PROFILE:-dev}"
+      SCAN_MAX_WORKERS: "${SCAN_MAX_WORKERS:-3}"
+      AWS_REGION: "${AWS_REGION:-}"
+      AWS_PROFILE: "${AWS_PROFILE:-}"
+      # Phase 1: set FETCH_ECR_ALL_TAGS=1 for legacy one-row-per-tag images.json.
+      FETCH_ECR_ALL_TAGS: "${FETCH_ECR_ALL_TAGS:-0}"
+      # Phase 2: optional filters if images.json was produced with --all-tags.
+      SCAN_LATEST_PER_REPOSITORY: "${SCAN_LATEST_PER_REPOSITORY:-0}"
+      SCAN_PER_ECR_IMAGE: "${SCAN_PER_ECR_IMAGE:-0}"
+      # Set to 1 so only one Trivy process hits Docker/containerd at a time (fewer flakes).
+      SCAN_SERIAL_TRIVY: "${SCAN_SERIAL_TRIVY:-0}"
+    volumes:
+      - trivy_workspace:/data
+
+volumes:
+  trivy_workspace:

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Trivy Vulnerability Dashboard</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
 </head>
 <body>
@@ -13,12 +13,6 @@
         <header class="header">
             <h1>🔒 Trivy Vulnerability Dashboard</h1>
             <div class="header-actions">
-                <div class="profile-selector">
-                    <label for="profileSelect">Environment:</label>
-                    <select id="profileSelect" class="profile-select" onchange="changeProfile()">
-                        <!-- Populated by JavaScript -->
-                    </select>
-                </div>
                 <button class="btn btn-primary" onclick="exportReport()">📥 Export Report</button>
             </div>
         </header>
@@ -68,6 +62,10 @@
             <div class="card">
                 <h2>Search & Filter</h2>
                 <div class="filter-group">
+                    <label for="scanRunSelect" class="filter-label">Scan run</label>
+                    <select id="scanRunSelect" class="severity-select" onchange="onScanRunChange()" title="Dated scan output folder (YYYYMMDD_scanNN)">
+                        <option value="">Latest run</option>
+                    </select>
                     <input 
                         type="text" 
                         id="searchInput" 
@@ -126,6 +124,6 @@
         </div>
     </div>
 
-    <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 </body>
 </html>

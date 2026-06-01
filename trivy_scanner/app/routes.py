@@ -1,28 +1,76 @@
 import json
 import os
+import re
 import glob
 from collections import defaultdict
-from flask import Blueprint, render_template, jsonify, request
+from flask import Blueprint, render_template, jsonify, request, send_file
 import pandas as pd
 from io import BytesIO
 
 main_bp = Blueprint('main', __name__)
 
-OUTPUT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'output')
+# Shared volume: set TRIVY_WORKSPACE=/data so scanner and dashboard use the same output tree.
+_workspace = os.environ.get('TRIVY_WORKSPACE', '').strip()
+OUTPUT_DIR = (
+    os.path.join(_workspace, 'output')
+    if _workspace
+    else os.path.join(os.path.dirname(os.path.dirname(__file__)), 'output')
+)
+
+_SCAN_RUN_DIR_RE = re.compile(r'^(\d{8})_scan(\d+)$')
 
 
-def load_vulnerabilities(profile='dev'):
-    """Load and parse all Trivy JSON reports from output/<profile>/ directory."""
+def list_scan_run_directories(profile_output_dir):
+    """Subfolders named YYYYMMDD_scanNN (newest date + highest scan number first)."""
+    if not os.path.isdir(profile_output_dir):
+        return []
+    names = [
+        n
+        for n in os.listdir(profile_output_dir)
+        if os.path.isdir(os.path.join(profile_output_dir, n)) and _SCAN_RUN_DIR_RE.match(n)
+    ]
+
+    def sort_key(rid):
+        m = _SCAN_RUN_DIR_RE.match(rid)
+        return (m.group(1), int(m.group(2)))
+
+    return sorted(names, key=sort_key, reverse=True)
+
+
+def resolve_scan_reports_base_dir(profile, run=None):
+    """
+    Directory whose subtree contains Trivy JSON: either output/<profile>/ (legacy) or
+    output/<profile>/<YYYYMMDD_scanNN>/ for a specific or latest run.
+    """
+    profile_output_dir = os.path.join(OUTPUT_DIR, profile)
+    runs = list_scan_run_directories(profile_output_dir)
+
+    if run is not None and str(run).strip() != '':
+        run = str(run).strip()
+        if not _SCAN_RUN_DIR_RE.match(run):
+            raise ValueError(f'Invalid scan run id "{run}". Expected YYYYMMDD_scanNN.')
+        candidate = os.path.join(profile_output_dir, run)
+        if not os.path.isdir(candidate):
+            raise ValueError(f'Unknown scan run "{run}" for profile "{profile}".')
+        return candidate
+
+    if runs:
+        return os.path.join(profile_output_dir, runs[0])
+    return profile_output_dir
+
+
+def load_vulnerabilities(profile='dev', run=None):
+    """Load Trivy JSON under output/<profile>/, or output/<profile>/<run>/ when run dirs exist."""
     vulnerabilities = []
     images_metadata = {}
 
-    # Use profile-specific output directory
-    profile_output_dir = os.path.join(OUTPUT_DIR, profile)
+    base_dir = resolve_scan_reports_base_dir(profile, run=run)
 
-    # Find all JSON files in profile-specific output directory
-    json_files = glob.glob(os.path.join(profile_output_dir, '**/*.json'), recursive=True)
+    json_files = glob.glob(os.path.join(base_dir, '**/*.json'), recursive=True)
 
     for json_file in json_files:
+        if os.path.basename(json_file) == 'scan_run_meta.json':
+            continue
         try:
             with open(json_file, 'r') as f:
                 data = json.load(f)
@@ -76,7 +124,11 @@ def dashboard():
 def api_vulnerabilities():
     """API endpoint to fetch vulnerabilities with optional filtering and pagination."""
     profile = request.args.get('profile', 'dev')  # Default to dev
-    vulns, _ = load_vulnerabilities(profile)
+    run = request.args.get('run', '').strip() or None
+    try:
+        vulns, _ = load_vulnerabilities(profile, run=run)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     # Get filter parameters
     severity_filter = request.args.get('severity', '').upper()
@@ -121,7 +173,11 @@ def api_vulnerabilities():
 def api_stats():
     """API endpoint for dashboard statistics."""
     profile = request.args.get('profile', 'dev')
-    vulns, images_metadata = load_vulnerabilities(profile)
+    run = request.args.get('run', '').strip() or None
+    try:
+        vulns, images_metadata = load_vulnerabilities(profile, run=run)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     severity_counts = defaultdict(int)
     for v in vulns:
@@ -150,7 +206,11 @@ def api_stats():
 def api_cve_details(cve_id):
     """API endpoint for CVE details."""
     profile = request.args.get('profile', 'dev')
-    vulns, images_metadata = load_vulnerabilities(profile)
+    run = request.args.get('run', '').strip() or None
+    try:
+        vulns, images_metadata = load_vulnerabilities(profile, run=run)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
 
     cve_vulns = [v for v in vulns if v['vulnerability_id'] == cve_id]
 
@@ -173,6 +233,64 @@ def api_cve_details(cve_id):
     }
 
     return jsonify(details)
+
+
+@main_bp.route('/api/scan-runs')
+def api_scan_runs():
+    """List dated scan-run folders (YYYYMMDD_scanNN) for a profile, newest first."""
+    profile = request.args.get('profile', 'dev')
+    profile_dir = os.path.join(OUTPUT_DIR, profile)
+    runs = list_scan_run_directories(profile_dir)
+    return jsonify({
+        'runs': runs,
+        'default_run': runs[0] if runs else None,
+    })
+
+
+@main_bp.route('/api/export')
+def api_export():
+    """Export vulnerabilities for the selected profile (and optional scan run) as Excel."""
+    profile = request.args.get('profile', 'dev')
+    run = request.args.get('run', '').strip() or None
+    try:
+        vulns, _ = load_vulnerabilities(profile, run=run)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    if not vulns:
+        df = pd.DataFrame(columns=[
+            'Image', 'Package', 'CVE ID', 'Severity', 'Installed Version',
+            'Fixed Version', 'Description', 'Fix Available',
+        ])
+    else:
+        df = pd.DataFrame([
+            {
+                'Image': v['image'],
+                'Package': v['package'],
+                'CVE ID': v['vulnerability_id'],
+                'Severity': v['severity'],
+                'Installed Version': v['installed_version'],
+                'Fixed Version': v['fixed_version'],
+                'Description': v['description'],
+                'Fix Available': 'Yes' if v['fix_available'] else 'No',
+            }
+            for v in vulns
+        ])
+
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine='openpyxl') as writer:
+        df.to_excel(writer, sheet_name='Vulnerabilities', index=False)
+    buf.seek(0)
+
+    suffix = f'_{run}' if run else ''
+    filename = f'vulnerability_report_{profile}{suffix}.xlsx'
+
+    return send_file(
+        buf,
+        as_attachment=True,
+        download_name=filename,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
 
 
 @main_bp.route('/api/profiles')

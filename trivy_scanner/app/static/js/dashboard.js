@@ -7,55 +7,57 @@ let currentPage = 1;
 let totalPages = 1;
 let totalItems = 0;
 let currentProfile = 'dev';
+let currentRun = '';
 
-// Load data on page load
-document.addEventListener('DOMContentLoaded', async function() {
-    await loadProfiles();
-    loadStats();
-    loadVulnerabilities();
-});
+function scanRunQuery() {
+    return currentRun ? `&run=${encodeURIComponent(currentRun)}` : '';
+}
 
-// Load available profiles
-async function loadProfiles() {
+async function loadScanRuns() {
+    const sel = document.getElementById('scanRunSelect');
+    if (!sel) return;
     try {
-        const response = await fetch('/api/profiles');
-        const data = await response.json();
-
-        const profileSelect = document.getElementById('profileSelect');
-        profileSelect.innerHTML = '';
-
-        data.profiles.forEach(profile => {
-            const option = document.createElement('option');
-            option.value = profile;
-            option.textContent = profile.charAt(0).toUpperCase() + profile.slice(1);
-            if (profile === data.default) {
-                option.selected = true;
-                currentProfile = profile;
-            }
-            profileSelect.appendChild(option);
+        const r = await fetch(`/api/scan-runs?profile=${encodeURIComponent(currentProfile)}`);
+        const data = await r.json();
+        const prev = currentRun;
+        sel.innerHTML = '<option value="">Latest run</option>';
+        (data.runs || []).forEach(runId => {
+            const o = document.createElement('option');
+            o.value = runId;
+            o.textContent = runId;
+            sel.appendChild(o);
         });
-    } catch (error) {
-        console.error('Error loading profiles:', error);
+        if (prev && [...sel.options].some(o => o.value === prev)) {
+            sel.value = prev;
+            currentRun = prev;
+        } else {
+            sel.value = '';
+            currentRun = '';
+        }
+    } catch (e) {
+        console.error('Error loading scan runs:', e);
     }
 }
 
-// Handle profile change
-function changeProfile() {
-    const profileSelect = document.getElementById('profileSelect');
-    currentProfile = profileSelect.value;
-
-    // Reset pagination
+function onScanRunChange() {
+    const sel = document.getElementById('scanRunSelect');
+    currentRun = sel && sel.value ? sel.value : '';
     currentPage = 1;
-
-    // Reload all data
     loadStats();
     loadVulnerabilities(1);
 }
 
+// Load data on page load
+document.addEventListener('DOMContentLoaded', async function() {
+    await loadScanRuns();
+    loadStats();
+    loadVulnerabilities();
+});
+
 // Load statistics
 async function loadStats() {
     try {
-        const response = await fetch(`/api/stats?profile=${currentProfile}`);
+        const response = await fetch(`/api/stats?profile=${currentProfile}${scanRunQuery()}`);
         const stats = await response.json();
         
         document.getElementById('stat-images').textContent = stats.images_scanned;
@@ -78,9 +80,19 @@ async function loadVulnerabilities(page = 1) {
         const severity = document.getElementById('severityFilter')?.value || '';
         
         const params = new URLSearchParams();
+        params.append('profile', currentProfile);
+        if (currentRun) params.append('run', currentRun);
         params.append('page', page);
         params.append('page_size', 100);
-        params.append('profile', currentProfile);
+        if (searchTerm) params.append('search', searchTerm);
+        if (severity) params.append('severity', severity);
+
+        const response = await fetch(`/api/vulnerabilities?${params}`);
+        const data = await response.json();
+        
+        allVulnerabilities = data.items;
+        currentPage = data.page;
+        totalPages = data.total_pages;
         totalItems = data.total_items;
         
         renderVulnerabilityTable(allVulnerabilities);
@@ -241,7 +253,7 @@ function applyFilters() {
 // Show CVE details modal
 async function showCVEDetails(cveId) {
     try {
-        const response = await fetch(`/api/cve/${cveId}?profile=${currentProfile}`);
+        const response = await fetch(`/api/cve/${encodeURIComponent(cveId)}?profile=${currentProfile}${scanRunQuery()}`);
         const details = await response.json();
         
         if (response.ok) {
@@ -324,13 +336,13 @@ function sortTable(columnIndex) {
 // Export report
 async function exportReport() {
     try {
-        const response = await fetch(`/api/export?profile=${currentProfile}`);
+        const response = await fetch(`/api/export?profile=${currentProfile}${scanRunQuery()}`);
         const blob = await response.blob();
 
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `vulnerability_report_${currentProfile}.xlsx`;
+        a.download = `vulnerability_report_${currentProfile}${currentRun ? '_' + currentRun : ''}.xlsx`;
         document.body.appendChild(a);
         a.click();
         window.URL.revokeObjectURL(url);

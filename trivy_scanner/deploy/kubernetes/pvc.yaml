@@ -1,0 +1,15 @@
+# Shared JSON reports: scanner CronJob writes; dashboard Deployment reads.
+# Requires a storage class that supports ReadWriteMany if scanner and dashboard pods
+# run on different nodes (e.g. AWS EFS, Azure Files, GCP Filestore). If your class
+# is ReadWriteOnce only, use a single-node constraint or switch to RWX-capable storage.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trivy-workspace
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi
+  # storageClassName: your-rwx-storage-class

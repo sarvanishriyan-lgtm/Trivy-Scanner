@@ -17,3 +17,10 @@ build/
 .DS_Store
 data/
 output/
+
+# Nested venv (prefer repo-root .venv)
+trivy_scanner/.venv/
+trivy-automation/.venv/
+
+# Local AWS SSO profile name for fetch_ecr_images.py (see config/aws_profile.example)
+trivy_scanner/config/aws_profile

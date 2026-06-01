@@ -1,0 +1,16 @@
+.venv
+venv
+__pycache__
+*.pyc
+.git
+.pytest_cache
+.coverage
+htmlcov
+outputs/*
+!outputs/.gitkeep
+.env
+.env.*
+configs/config.yaml
+*.md
+!README.md
+tests/

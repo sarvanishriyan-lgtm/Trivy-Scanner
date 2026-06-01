@@ -1,0 +1,22 @@
+# Core
+pydantic>=2.6,<3
+pydantic-settings>=2.2,<3
+pyyaml>=6.0,<7
+python-dotenv>=1.0,<2
+
+# HTTP / ingestion (Phase 2+)
+httpx>=0.27,<1
+feedparser>=6.0,<7
+
+# LLM clients (provider-agnostic; used in later phases)
+openai>=1.30,<2
+
+# Validation
+jsonschema>=4.21,<5
+
+# Testing
+pytest>=8.0,<9
+pytest-asyncio>=0.23,<1
+
+# Dev (optional)
+ruff>=0.4,<1

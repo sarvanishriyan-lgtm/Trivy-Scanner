@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+# Build from repository root: docker build -f trivy_scanner/docker/Dockerfile.scanner -t trivy-scanner:latest .
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    SKIP_DOCKER_CHECK=1
+
+WORKDIR /app/trivy_scanner
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.58.2 \
+    && apt-get purge -y curl \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY trivy_scanner/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir awscli
+
+COPY trivy_scanner/ .
+COPY trivy_scanner/docker/scanner-entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]

@@ -1,0 +1,18 @@
+.git
+.gitignore
+**/__pycache__
+**/*.pyc
+**/*.pyo
+.pytest_cache
+.mypy_cache
+*.egg-info
+.venv
+venv
+.env
+trivy_scanner/output
+trivy_scanner/**/*.egg-info
+trivy-automation/.venv
+# Scanner image does not need deploy / compose / arch in the build context
+trivy_scanner/deploy
+trivy_scanner/arch.md
+trivy_scanner/docker-compose.yml

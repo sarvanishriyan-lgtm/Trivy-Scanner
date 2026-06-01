@@ -255,6 +255,13 @@ body {
     display: flex;
     gap: 15px;
     flex-wrap: wrap;
+    align-items: center;
+}
+
+.filter-label {
+    color: var(--text-secondary);
+    font-size: 13px;
+    white-space: nowrap;
 }
 
 .search-input {

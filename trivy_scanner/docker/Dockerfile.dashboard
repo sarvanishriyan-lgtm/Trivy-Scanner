@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1
+# Build from repository root: docker build -f trivy_scanner/docker/Dockerfile.dashboard -t trivy-dashboard:latest .
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    FLASK_DEBUG=false \
+    TRIVY_WORKSPACE=/data
+
+WORKDIR /app
+
+COPY pyproject.toml .
+COPY trivy_scanner/ ./trivy_scanner/
+RUN pip install --no-cache-dir . gunicorn
+
+EXPOSE 5000
+
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${GUNICORN_WORKERS:-2} --threads ${GUNICORN_THREADS:-4} --timeout ${GUNICORN_TIMEOUT:-120} trivy_scanner.app.app:app"]

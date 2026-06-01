@@ -1,37 +1,48 @@
 # Trivy Vulnerability Scanner Dashboard
 
+> **This folder (`trivy_scanner/`)** is the **Flask** dashboard and scan pipeline installed by the **repository root** `pyproject.toml`.  
+> A different app lives in **`trivy-automation/`** (FastAPI + Jinja2) — see the root **`README.md`**; do not confuse the two.
+
 A comprehensive web dashboard for visualizing and analyzing Trivy container vulnerability scan results from AWS ECR repositories.
 
 ## 📁 Project Structure
 
+Install the app from the **repository root** (the directory that contains `pyproject.toml`), not from inside another project.
+
 ```
-trivy_scanner/
-├── app/                          # Flask web application
-│   ├── __init__.py              # Application factory
-│   ├── app.py                   # Main application entry point
-│   ├── routes.py                # API routes and handlers
-│   ├── static/                  # Static assets
-│   │   ├── css/
-│   │   └── js/
-│   └── templates/               # HTML templates
-├── scripts/                     # Utility scripts
-│   ├── fetch_ecr_images.py      # ECR image discovery
-│   └── scan_images.py           # Trivy scanning
-├── config/                      # Configuration files
-├── data/                        # Data files
-│   └── images.json              # ECR image metadata
-├── docs/                        # Documentation
-│   ├── PHASE_1_PLAN.md         # Phase 1 planning
-│   ├── PHASE_2_PLAN.md         # Phase 2 planning
-│   └── PHASE_3_PLAN.md         # Phase 3 planning
-├── output/                      # Trivy scan results
-├── tests/                       # Unit tests
-├── __init__.py                  # Package initialization
-├── setup.py                     # Package setup
-├── run.py                       # Application runner
-├── MANIFEST.in                  # Package manifest
-├── requirements.txt             # Python dependencies
-└── README.md                    # This file
+<repo-root>/
+├── pyproject.toml                # pip install -e . (installs trivy_scanner package)
+└── trivy_scanner/                # All Flask scanner product files live here
+    ├── arch.md                   # Architecture
+    ├── docker-compose.yml        # Compose (build context = repo root)
+    ├── docker/                   # Dockerfiles + scanner entrypoint
+    ├── deploy/kubernetes/        # Example K8s manifests
+    ├── app/                      # Flask web application
+    │   ├── __init__.py           # Application factory
+    │   ├── app.py                # Main application entry point
+    │   ├── routes.py             # API routes and handlers
+    │   ├── static/               # Static assets
+    │   │   ├── css/styles.css
+    │   │   └── js/dashboard.js
+    │   └── templates/            # HTML templates
+    ├── scripts/                  # Phase 1 — ECR image list
+    │   └── fetch_ecr_images.py
+    ├── scan/                     # Phase 2 — Trivy scanning
+    │   └── scan_images.py
+    ├── config/                   # Configuration files
+    ├── data/                     # Data files
+    │   └── images.json           # ECR image metadata
+    ├── docs/                     # Documentation
+    │   ├── PHASE_1_PLAN.md
+    │   ├── PHASE_2_PLAN.md
+    │   └── PHASE_3_PLAN.md
+    ├── output/                   # Trivy scan results
+    ├── tests/                    # Unit tests
+    ├── __init__.py               # Package initialization
+    ├── run.py                    # Application runner
+    ├── MANIFEST.in               # Package manifest
+    ├── requirements.txt          # Python dependencies
+    └── README.md                 # This file
 ```
 
 ## 🚀 Features
@@ -59,15 +70,15 @@ trivy_scanner/
    cd Trivy-Scanner
    ```
 
-2. **Create virtual environment:**
+2. **Create a virtual environment in this repository** (do not reuse a venv from another project):
    ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
+   python3 -m venv .venv
+   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
    ```
 
-3. **Install dependencies:**
+3. **Install the dashboard package from the repo root:**
    ```bash
-   pip install -r requirements.txt
+   pip install -e .
    ```
 
 4. **Install Trivy CLI:**
@@ -88,28 +99,79 @@ trivy_scanner/
 
 ### Phase 1: Discover ECR Images
 
-```bash
-python scripts/fetch_ecr_images.py --profile your-aws-profile --region us-east-1 --output data/images.json
-```
+The script resolves the AWS profile in this order: **`--profile`** → **`AWS_PROFILE`** / **`AWS_DEFAULT_PROFILE`** → **`trivy_scanner/config/aws_profile`** (one line; copy from **`config/aws_profile.example`**) → implicit **`default`** in `~/.aws/config` if configured.
+
+**Recommended (no export every time):** one-time setup — `cp config/aws_profile.example config/aws_profile`, edit the file so the only non-comment line is your SSO profile name (same as in `aws sso login --profile …`).
+
+1. **SSO login** (when the session expires; profile name must match `config/aws_profile` if you use that file):
+
+   ```bash
+   aws sso login --profile YOUR_PROFILE_NAME
+   ```
+
+2. **Fetch** (with **`config/aws_profile`** set, no `--profile` or export needed):
+
+   ```bash
+   cd trivy_scanner
+   python3 scripts/fetch_ecr_images.py --region eu-central-1 --output data/images.json
+   ```
+
+   **Default (no extra flags):** one target per repository (**`latest`** tag preferred, else newest **`imagePushedAt`**), then dedupe by **`imageDigest`**. Stderr prints repository count, selected per-repo targets, and unique rows after dedupe.
+
+   **BuildKit `buildcache` tags:** ECR may hold BuildKit cache exports tagged **`buildcache`**; they are not runnable images, so Trivy fails with `unsupported artifact type … buildkit.cacheconfig`. Phase 1 **skips** those manifests and the **`buildcache`** tag by default. Add more excluded tag names with **`--skip-tags foo,bar`** or **`FETCH_ECR_SKIP_TAGS`**.
+
+   ```bash
+   python3 scripts/fetch_ecr_images.py --region eu-central-1 --output data/images.json
+   ```
+
+   **Legacy — every tag:** add **`--all-tags`** (large **`images.json`**); then Phase 2 can use **`--latest-per-repository`** or **`--per-ecr-image`** if you need to shrink again before scanning.
+
+   Without `config/aws_profile`, pass **`--profile`** or **`export AWS_PROFILE=...`** as before.
+
+3. **Optional — run SSO login from the same command** (interactive; may open a browser):
+
+   ```bash
+   python3 scripts/fetch_ecr_images.py --sso-login --profile YOUR_PROFILE_NAME --region eu-central-1 --output data/images.json
+   ```
+
+The script checks **`aws sts get-caller-identity`** first so credential problems show up immediately with a clear message.
 
 ### Phase 2: Scan Images with Trivy
 
+After Phase 1, `images.json` lists private ECR URIs. Phase 2 runs **`aws ecr get-login-password`** and **`docker login`** once per distinct registry (parsed from each URI) so Trivy can pull images. Use **`--no-ecr-login`** only if every image is already available to Docker (for example public registries only).
+
 ```bash
-python scripts/scan_images.py --max-workers 3
+cd trivy_scanner
+python3 scan/scan_images.py --max-workers 2
+# same AWS profile as Phase 1 (or config/aws_profile / AWS_PROFILE):
+python3 scan/scan_images.py --profile YOUR_PROFILE --max-workers 2
+# if Docker/containerd/Podman "remote" errors persist: one Trivy at a time + retries (defaults already retry):
+python3 scan/scan_images.py --serial-trivy --max-workers 2
+# match dashboard profile folder (default dev, or env SCAN_PROFILE):
+python3 scan/scan_images.py --scan-profile dev --max-workers 2
+# without re-fetching: one scan per repo, or dedupe by digest from a tag-expanded images.json
+python3 scan/scan_images.py --latest-per-repository --max-workers 2
+python3 scan/scan_images.py --per-ecr-image --max-workers 2
 ```
+
+`SKIP_DOCKER_CHECK`, `TRIVY_WORKSPACE`, and `SCAN_PROFILE` behave as in **`arch.md`**. Each scan creates **`output/<profile>/<YYYYMMDD_scanNN>/`** (UTC) unless **`SCAN_NO_NEW_RUN_FOLDER=1`** or **`--no-new-run-folder`**. The dashboard **Scan run** control lists these folders and defaults to the latest.
+
+**Why Docker / containerd / Podman / “remote” errors happen:** Trivy pulls and inspects images through the local runtime. Many parallel scans (`--max-workers`) overload the daemon or registry and produce transient failures. Mitigations built into Phase 2: **lower default concurrency**, **automatic retries** when stderr matches common flake patterns, optional **`--serial-trivy`** / **`SCAN_SERIAL_TRIVY=1`**, and tuning **`--scan-retries`** / **`--scan-retry-delay`**. On k3s/RKE2, set **`CONTAINERD_ADDRESS`** (and **`DOCKER_HOST`** if needed) so Trivy hits the right socket.
+
+Docker Compose **scanner**: set **`FETCH_ECR_ALL_TAGS=1`** only if you want Phase 1 legacy one-row-per-tag fetch.
 
 ### Phase 3: Launch Dashboard
 
 ```bash
-# Option 1: Direct execution
+# Option 1: From trivy_scanner/ without editable install (adjusts PYTHONPATH)
+cd trivy_scanner
 python run.py
 
-# Option 2: Using Flask
+# Option 2: Using Flask (from repo root, after pip install -e .)
 export FLASK_APP=trivy_scanner.app.app
 flask run --host=0.0.0.0 --port=5000
 
-# Option 3: After installation
-pip install -e .
+# Option 3: Console script (from repo root, after pip install -e .)
 trivy-dashboard
 ```
 
@@ -211,27 +273,26 @@ http://localhost:5000
 - **Export**: Download all vulnerabilities as Excel (.xlsx) file
 - **Dark Theme**: Security-focused design inspired by modern vulnerability management tools
 
-## Project Structure
+## Project Structure (this package)
+
+See also the repository-wide layout in **`docs/STRUCTURE.md`** (repo root).
 
 ```
-.
-├── src/
-│   ├── fetch_ecr_images.py     # Phase 1: ECR discovery
-│   └── scan_images.py          # Phase 2: Trivy scanning
-├── app.py                       # Phase 3: Flask dashboard
-├── templates/
-│   └── dashboard.html          # Dashboard UI
-├── static/
-│   ├── styles.css              # Dark theme styling
-│   └── dashboard.js            # Interactive dashboard
+trivy_scanner/
+├── arch.md
+├── docker-compose.yml
+├── docker/                     # Dockerfiles + deployment notes
+├── deploy/kubernetes/          # Example K8s manifests
+├── app/
+├── scripts/
+├── scan/
+├── config/
 ├── data/
-│   └── images.json             # ECR image list (Phase 1 output)
-├── output/                      # Trivy scan reports (Phase 2 output)
+├── output/
 ├── docs/
-│   ├── PHASE_1_PLAN.md
-│   ├── PHASE_2_PLAN.md
-│   └── PHASE_3_PLAN.md
-├── requirements.txt            # Python dependencies
+├── tests/
+├── run.py
+├── requirements.txt
 └── README.md
 ```
 

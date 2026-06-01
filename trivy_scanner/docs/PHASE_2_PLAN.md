@@ -37,7 +37,8 @@ Scan Docker images from ECR URIs using Trivy with parallel threading and store r
 ### Run command
 
 ```bash
-python3 src/scan_images.py --max-workers 3
+cd trivy_scanner
+python3 scan/scan_images.py --max-workers 3
 ```
 
 ## Validation

@@ -1,0 +1,41 @@
+# Installs trivy_scanner/ (Flask dashboard). Sibling trivy-automation/ is a separate project.
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trivy-scanner-dashboard"
+version = "1.0.0"
+description = "Web dashboard for visualizing Trivy container vulnerability scan results"
+readme = "trivy_scanner/README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "Sarvani Shriyan", email = "sarvanishriyan@gmail.com" }]
+dependencies = [
+    "Flask",
+    "Flask-CORS",
+    "pandas",
+    "openpyxl",
+]
+
+[project.urls]
+Homepage = "https://github.com/sarvanishriyan-lgtm/Trivy-Scanner"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.0",
+    "pytest-cov>=2.0",
+    "black>=21.0",
+    "flake8>=3.9",
+    "mypy>=0.800",
+]
+
+[project.scripts]
+trivy-dashboard = "trivy_scanner.app.app:app.run"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["trivy_scanner*"]
+
+[tool.setuptools.package-data]
+"trivy_scanner.app" = ["templates/**", "static/**"]
