@@ -6,6 +6,8 @@ from collections import defaultdict
 from flask import Blueprint, render_template, jsonify, request, send_file
 import pandas as pd
 from io import BytesIO
+from openpyxl import Workbook
+from openpyxl.utils.dataframe import dataframe_to_rows
 
 main_bp = Blueprint('main', __name__)
 
@@ -18,6 +20,81 @@ OUTPUT_DIR = (
 )
 
 _SCAN_RUN_DIR_RE = re.compile(r'^(\d{8})_scan(\d+)$')
+# Excel sheet names: max 30 chars; no : \ / ? * [ ]
+_EXCEL_INVALID_SHEET_CHARS_RE = re.compile(r'[:\\/?*\[\]]')
+_EXCEL_SHEET_NAME_MAX_LEN = 30
+
+
+def _image_repo_label(image_uri):
+    """Drop registry host; keep repository path (and tag if present)."""
+    if not image_uri:
+        return 'unknown'
+    s = str(image_uri).strip()
+    slash = s.find('/')
+    if slash >= 0 and slash < len(s) - 1:
+        return s[slash + 1 :]
+    return s
+
+
+def _excel_safe_sheet_name(image_uri, used_lower):
+    """
+    Build a unique Excel tab name from an ECR image URI.
+    used_lower tracks taken names (Excel treats sheet names as case-insensitive).
+    """
+    label = _image_repo_label(image_uri)
+    name = _EXCEL_INVALID_SHEET_CHARS_RE.sub('-', label)
+    name = name.replace('/', '-').replace('\\', '-').strip()
+    if not name:
+        name = 'image'
+    name = name[:_EXCEL_SHEET_NAME_MAX_LEN]
+    base = name
+    if name.lower() not in used_lower:
+        used_lower.add(name.lower())
+        return name
+    n = 2
+    while True:
+        suffix = f'_{n}'
+        trimmed = (base[: _EXCEL_SHEET_NAME_MAX_LEN - len(suffix)] + suffix)[:_EXCEL_SHEET_NAME_MAX_LEN]
+        if trimmed.lower() not in used_lower:
+            used_lower.add(trimmed.lower())
+            return trimmed
+        n += 1
+
+
+def _vulnerability_export_columns():
+    return [
+        'Image', 'Package', 'CVE ID', 'Severity', 'Installed Version',
+        'Fixed Version', 'Description', 'Fix Available',
+    ]
+
+
+def _export_group_key(vuln):
+    """
+    Key used to split Excel tabs: full image URI (ArtifactName), else scan output folder name.
+    """
+    image = (vuln.get('image') or '').strip()
+    if image and image.lower() != 'unknown':
+        return image
+    return (vuln.get('repository') or 'unknown').strip()
+
+
+def _vulnerabilities_to_dataframe(vulns):
+    columns = _vulnerability_export_columns()
+    if not vulns:
+        return pd.DataFrame(columns=columns)
+    return pd.DataFrame([
+        {
+            'Image': v['image'],
+            'Package': v['package'],
+            'CVE ID': v['vulnerability_id'],
+            'Severity': v['severity'],
+            'Installed Version': v['installed_version'],
+            'Fixed Version': v['fixed_version'],
+            'Description': v['description'],
+            'Fix Available': 'Yes' if v['fix_available'] else 'No',
+        }
+        for v in vulns
+    ])
 
 
 def list_scan_run_directories(profile_output_dir):
@@ -80,11 +157,12 @@ def load_vulnerabilities(profile='dev', run=None):
                 continue
 
             image_name = data.get('ArtifactName', 'unknown')
+            repository_folder = os.path.basename(os.path.dirname(json_file))
 
             # Store metadata about the image
             if image_name not in images_metadata:
                 images_metadata[image_name] = {
-                    'repository': data.get('Metadata', {}).get('Repo', 'unknown'),
+                    'repository': data.get('Metadata', {}).get('Repo', repository_folder),
                     'scanned_at': data.get('CreatedAt', ''),
                     'artifact_id': data.get('ArtifactID', ''),
                 }
@@ -96,6 +174,7 @@ def load_vulnerabilities(profile='dev', run=None):
                         for vuln in result['Vulnerabilities']:
                             v = {
                                 'image': image_name,
+                                'repository': repository_folder,
                                 'package': vuln.get('PkgName', ''),
                                 'vulnerability_id': vuln.get('VulnerabilityID', ''),
                                 'severity': vuln.get('Severity', 'UNKNOWN'),
@@ -249,7 +328,7 @@ def api_scan_runs():
 
 @main_bp.route('/api/export')
 def api_export():
-    """Export vulnerabilities for the selected profile (and optional scan run) as Excel."""
+    """Export vulnerabilities as Excel with one openpyxl worksheet per ECR image."""
     profile = request.args.get('profile', 'dev')
     run = request.args.get('run', '').strip() or None
     try:
@@ -257,29 +336,32 @@ def api_export():
     except ValueError as exc:
         return jsonify({'error': str(exc)}), 400
 
-    if not vulns:
-        df = pd.DataFrame(columns=[
-            'Image', 'Package', 'CVE ID', 'Severity', 'Installed Version',
-            'Fixed Version', 'Description', 'Fix Available',
-        ])
+    # 1–2) Unique image keys (ArtifactName URI, or repository folder from scan output).
+    unique_image_names = sorted({_export_group_key(v) for v in vulns})
+
+    # Workbook with no default Sheet1 — each image gets create_sheet().
+    workbook = Workbook()
+    if workbook.sheetnames:
+        workbook.remove(workbook.active)
+
+    used_sheet_names = set()
+
+    if not unique_image_names:
+        worksheet = workbook.create_sheet(title='No data')
+        for row in dataframe_to_rows(_vulnerabilities_to_dataframe([]), index=False, header=True):
+            worksheet.append(row)
     else:
-        df = pd.DataFrame([
-            {
-                'Image': v['image'],
-                'Package': v['package'],
-                'CVE ID': v['vulnerability_id'],
-                'Severity': v['severity'],
-                'Installed Version': v['installed_version'],
-                'Fixed Version': v['fixed_version'],
-                'Description': v['description'],
-                'Fix Available': 'Yes' if v['fix_available'] else 'No',
-            }
-            for v in vulns
-        ])
+        # 3–6) Separate loop: filter per image, sanitize name, explicit new worksheet.
+        for image_key in unique_image_names:
+            image_only_vulns = [v for v in vulns if _export_group_key(v) == image_key]
+            sheet_name = _excel_safe_sheet_name(image_key, used_sheet_names)
+            worksheet = workbook.create_sheet(title=sheet_name)
+            image_df = _vulnerabilities_to_dataframe(image_only_vulns)
+            for row in dataframe_to_rows(image_df, index=False, header=True):
+                worksheet.append(row)
 
     buf = BytesIO()
-    with pd.ExcelWriter(buf, engine='openpyxl') as writer:
-        df.to_excel(writer, sheet_name='Vulnerabilities', index=False)
+    workbook.save(buf)
     buf.seek(0)
 
     suffix = f'_{run}' if run else ''

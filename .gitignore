@@ -18,6 +18,10 @@ build/
 data/
 output/
 
+# Generated Excel reports (use scripts/generate_report.py locally)
+*.xlsx
+reports/
+
 # Nested venv (prefer repo-root .venv)
 trivy_scanner/.venv/
 trivy-automation/.venv/

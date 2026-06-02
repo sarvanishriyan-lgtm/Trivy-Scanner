@@ -1,6 +1,8 @@
 # How to run the Trivy dashboard
 
-This guide walks through a full run: **AWS login → discover ECR images → scan with Trivy → open the dashboard**.
+This guide walks through a full run: **AWS login → discover ECR images → scan with Trivy → open the dashboard → (optional) generate an Excel report**.
+
+There is **no database**. Scan results live as **Trivy JSON files** under `output/`. The dashboard and `generate_report.py` only **read** those files — they do not run new scans.
 
 ---
 
@@ -12,6 +14,7 @@ This guide walks through a full run: **AWS login → discover ECR images → sca
 | AWS CLI + ECR access | Phase 1 and Phase 2 (ECR login) |
 | [Trivy](https://github.com/aquasecurity/trivy) | Phase 2 |
 | Docker Desktop | Phase 2 (Trivy pulls images through Docker) |
+| openpyxl | Excel report (`scripts/generate_report.py`; included via `pip install -e .`) |
 
 ---
 
@@ -224,6 +227,45 @@ In the UI, choose the **profile** (e.g. `dev`) and **scan run** that match the f
 
 Stop the server with `Ctrl+C`.
 
+**Export in the browser:** The **Export Report** button also builds an `.xlsx` from the same JSON on disk. For large scans (tens of thousands of rows), prefer **Step 7** below — it runs outside the web server and avoids memory pressure on the dashboard.
+
+---
+
+## Step 7 — Excel report (standalone script)
+
+Use **`scripts/generate_report.py`** after Phase 2 finishes. It reads **existing** Trivy JSON under `output/` — **no new scan**, no dashboard required.
+
+### What it does
+
+| Behavior | Detail |
+|----------|--------|
+| Data source | `output/<profile>/[<run>/]<repository>/*.json` (or `$TRIVY_WORKSPACE/output/...`) |
+| One sheet per image | Grouped by ECR image (`ArtifactName`, or repository folder as fallback) |
+| Sheet names | Core repo name only (registry/tag stripped), illegal Excel chars removed, max **30** characters |
+| Columns (in order) | `library_package`, `vulnerability`, `installed_version`, `fixed_version`, `severity`, `description` |
+| Sorting | CRITICAL and HIGH rows first on each sheet |
+| Formatting | Auto column widths (`description` capped at width 50) |
+
+### Commands (from `trivy_scanner/`)
+
+```bash
+# Latest scan run for profile dev → vulnerability_report_dev_<run>.xlsx
+python3 scripts/generate_report.py --profile dev
+
+# Specific scan run + custom output file
+python3 scripts/generate_report.py --profile dev --run 20250601_scan01 -o reports/my_report.xlsx
+
+# List available run folders
+python3 scripts/generate_report.py --profile dev --list-runs
+
+# Read JSON from a specific directory tree
+python3 scripts/generate_report.py --input-dir output/dev/20250601_scan01 -o report.xlsx
+```
+
+**Requires:** `openpyxl` (installed with `pip install -e .` from repo root). If missing: `pip install openpyxl`.
+
+**You do not need to rescan** to regenerate the Excel file — only re-run this script after changing options or after a new Phase 2 run.
+
 ---
 
 ## End-to-end checklist
@@ -237,7 +279,8 @@ Use this for a full run from scratch:
 - [ ] **3** — (optional) clear `data/images.json` and `output/`
 - [ ] **4** — Phase 1 → `data/images.json` exists
 - [ ] **5** — Phase 2 with **same profile** as Phase 1 → JSON under `output/`
-- [ ] **6** — `python run.py` → http://localhost:5000
+- [ ] **6** — (optional) `python run.py` → http://localhost:5000
+- [ ] **7** — (optional) `python3 scripts/generate_report.py --profile dev` → `.xlsx` on disk
 
 ---
 
@@ -250,7 +293,8 @@ Use this for a full run from scratch:
 | Clear data | `rm -f data/images.json && rm -rf output/` |
 | Phase 1 | `python3 scripts/fetch_ecr_images.py --region eu-central-1 --output data/images.json --profile YOUR_PROFILE` |
 | Phase 2 | `python3 scan/scan_images.py --profile YOUR_PROFILE --max-workers 2` |
-| Phase 3 | `python run.py` |
+| Phase 3 (UI) | `python run.py` |
+| Excel report | `python3 scripts/generate_report.py --profile dev` |
 | UI | http://localhost:5000 |
 
 ---
@@ -289,11 +333,13 @@ Apply manifests under `deploy/kubernetes/` (PVC → CronJob → Deployment + Ser
 ```text
 trivy_scanner/
 ├── data/images.json              # Phase 1
-└── output/
-    └── <profile>/                # e.g. dev
-        └── 20250601_scan01/      # one folder per scan run
-            └── <repository>/
-                └── *.json        # Phase 2 (Trivy)
+├── scripts/generate_report.py    # Step 7 — multi-sheet Excel from output/
+├── output/
+│   └── <profile>/                # e.g. dev
+│       └── 20250601_scan01/      # one folder per scan run
+│           └── <repository>/
+│               └── *.json        # Phase 2 (Trivy) — read by dashboard & generate_report.py
+└── vulnerability_report_<profile>_<run>.xlsx   # default output of generate_report.py
 ```
 
 ---
@@ -311,6 +357,9 @@ trivy_scanner/
 | Docker not running | Start Docker Desktop; Phase 2 will try to launch it on macOS |
 | Trivy / Docker errors under load | `--serial-trivy` and lower `--max-workers` |
 | Empty or stale dashboard | Check `output/<profile>/`; clear data (Step 3) and re-run Steps 4–6 |
+| Excel export slow / browser hangs | Use `python3 scripts/generate_report.py` (Step 7) instead of dashboard Export |
+| `generate_report.py`: no data / dir not found | Run Phase 2 first; check `--profile` and `--run`; use `--list-runs` |
+| `generate_report.py`: ModuleNotFoundError openpyxl | `pip install openpyxl` or `pip install -e .` from repo root |
 | `buildcache` scan failures | Re-run Phase 1 (skips `buildcache` tags by default) |
 
 More detail: `arch.md`, `README.md`, `docker/README.md`.
